@@ -19,6 +19,7 @@ class MenuScreen extends StatefulWidget {
 class _MenuScreenState extends State<MenuScreen>
     with SingleTickerProviderStateMixin {
   late final AnimationController _pulse;
+  late final AnimationController _march;
   Timer? _adTimer;
   int _adIndex = 0;
 
@@ -33,6 +34,10 @@ class _MenuScreenState extends State<MenuScreen>
       lowerBound: 0.94,
       upperBound: 1.06,
     )..repeat(reverse: true);
+    _march = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1400),
+    )..repeat();
     _adTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       if (mounted) setState(() => _adIndex = (_adIndex + 1) % kMenuAds.length);
     });
@@ -184,6 +189,19 @@ class _MenuScreenState extends State<MenuScreen>
                 ),
               ),
 
+              // Yürüyen mavi kalabalık şeridi
+              Positioned(
+                bottom: 132,
+                left: 0,
+                right: 0,
+                height: 66,
+                child: AnimatedBuilder(
+                  animation: _march,
+                  builder: (_, __) =>
+                      CustomPaint(painter: _MarchingCrowdPainter(_march.value)),
+                ),
+              ),
+
               // Dönen sahte reklam metni (en altta)
               Positioned(
                 bottom: 4,
@@ -263,4 +281,56 @@ class _MenuScreenState extends State<MenuScreen>
       ),
     );
   }
+}
+
+/// Menüde alttan geçen yürüyen kalabalık (reklam hissi).
+class _MarchingCrowdPainter extends CustomPainter {
+  const _MarchingCrowdPainter(this.t);
+
+  final double t;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final h = size.height;
+    final groundY = h - 6;
+
+    // Zemin gölgesi
+    canvas.drawRect(
+      Rect.fromLTWH(0, groundY, size.width, 2),
+      Paint()..color = Colors.black26,
+    );
+
+    const bodyColors = [Color(0xFF1E88E5), Color(0xFF2196F3), Color(0xFF1565C0)];
+    const headColors = [Color(0xFF4FC3F7), Color(0xFF81D4FA), Color(0xFF29B6F6)];
+
+    for (var i = 0; i < 11; i++) {
+      final spacing = size.width / 9;
+      final x = ((i * spacing + t * spacing * 1.6) % (size.width + 70)) - 35;
+      final fs = 0.85 + (i % 3) * 0.16;
+      final bounce = (sin(t * 6.283 * 3 + i * 1.4).abs()) * 4 * fs;
+      final y = groundY - bounce;
+      final legSwing = sin(t * 6.283 * 3.4 + i * 1.9) * 4.5 * fs;
+      final shade = i % 3;
+
+      final legPaint = Paint()..color = const Color(0xFF0D47A1);
+      canvas.drawRect(Rect.fromLTWH(x - 3.6 * fs, y - 8 * fs + legSwing, 2.8 * fs, 8 * fs), legPaint);
+      canvas.drawRect(Rect.fromLTWH(x + 0.8 * fs, y - 8 * fs - legSwing, 2.8 * fs, 8 * fs), legPaint);
+
+      final bodyW = 9.4 * fs;
+      final body = RRect.fromRectAndRadius(
+        Rect.fromLTWH(x - bodyW / 2, y - 19 * fs, bodyW, 14 * fs),
+        Radius.circular(bodyW / 2),
+      );
+      canvas.drawRRect(body, Paint()..color = bodyColors[shade]);
+      canvas.drawCircle(
+        Offset(x, y - 21.5 * fs),
+        5.0 * fs,
+        Paint()..color = headColors[shade],
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _MarchingCrowdPainter oldDelegate) =>
+      oldDelegate.t != t;
 }

@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 
 import 'ad_texts.dart';
 import 'save_data.dart';
@@ -48,6 +49,27 @@ class _Popup {
   _Popup({required this.text, required this.color, required this.lane});
 }
 
+class _Particle {
+  double x, y, vx, vy;
+  final Color color;
+  final double size;
+  double age = 0;
+  _Particle({
+    required this.x,
+    required this.y,
+    required this.vx,
+    required this.vy,
+    required this.color,
+    required this.size,
+  });
+}
+
+class _IslandEnt {
+  double z;
+  final bool left;
+  _IslandEnt({required this.z, required this.left});
+}
+
 class GameScreen extends StatefulWidget {
   const GameScreen({super.key, required this.save});
 
@@ -88,11 +110,16 @@ class _GameScreenState extends State<GameScreen>
   String _overTitle = '';
   bool _newRecord = false;
   int _finalDistance = 0;
+  double _viewW = 400;
+  double _viewH = 800;
+  double _nextIsland = 60;
 
   final List<_GateEnt> _gates = [];
   final List<_WallEnt> _walls = [];
   final List<_CoinEnt> _coinList = [];
   final List<_Popup> _popups = [];
+  final List<_Particle> _particles = [];
+  final List<_IslandEnt> _islands = [];
 
   @override
   void initState() {
@@ -142,6 +169,10 @@ class _GameScreenState extends State<GameScreen>
         _spawnCoinArc();
         _nextCoin = _distance + 20 + _rng.nextDouble() * 12;
       }
+      if (_distance >= _nextIsland) {
+        _islands.add(_IslandEnt(z: viewDist, left: _rng.nextBool()));
+        _nextIsland = _distance + 180 + _rng.nextDouble() * 140;
+      }
 
       // ilerlet
       for (final g in _gates) {
@@ -153,6 +184,10 @@ class _GameScreenState extends State<GameScreen>
       for (final c in _coinList) {
         c.z -= dz;
       }
+      for (final i in _islands) {
+        i.z -= dz * 0.92; // paralaks hissi
+      }
+      _islands.removeWhere((i) => i.z < -4);
 
       // kapılar: z=0'ı geçince uygula (bir kez)
       for (final g in _gates) {
@@ -180,6 +215,8 @@ class _GameScreenState extends State<GameScreen>
             _flash = 0.7;
             _shake = 0.65;
             _popups.add(_Popup(text: '-$kill', color: const Color(0xFFFF5252), lane: _lane));
+            _burst(16, const Color(0xFFFF5252));
+            SystemSound.play(SystemSoundType.click);
             if (_crowd <= 0) {
               _crowd = 0;
               died = true;
@@ -210,12 +247,36 @@ class _GameScreenState extends State<GameScreen>
       if (_shake > 0) _shake -= dt * 1.4;
       if (_flash > 0) _flash -= dt * 1.7;
       if (_bounce > 0) _bounce -= dt * 2.4;
+      for (final p in _particles) {
+        p.vy += 1500 * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.age += dt;
+      }
+      _particles.removeWhere((p) => p.age > 1.0 || p.y > _viewH + 40);
       for (final p in _popups) {
         p.age += dt;
       }
       _popups.removeWhere((p) => p.age > 1.3);
     });
     if (died) _gameOver();
+  }
+
+  void _burst(int count, Color color) {
+    final baseX = _viewW / 2 + _lane * (_viewW * 0.31);
+    final baseY = _viewH * 0.84;
+    for (var i = 0; i < count; i++) {
+      final angle = -pi / 2 + (_rng.nextDouble() - 0.5) * 2.4;
+      final speed = 180 + _rng.nextDouble() * 340;
+      _particles.add(_Particle(
+        x: baseX + (_rng.nextDouble() - 0.5) * 60,
+        y: baseY - _rng.nextDouble() * 40,
+        vx: cos(angle) * speed,
+        vy: sin(angle) * speed,
+        color: color,
+        size: 3 + _rng.nextDouble() * 4.5,
+      ));
+    }
   }
 
   void _applyGate(_GateKind kind, double value, String label, double lane) {
@@ -235,6 +296,9 @@ class _GameScreenState extends State<GameScreen>
         ? const Color(0xFFFF5252)
         : const Color(0xFFFFFFFF);
     _popups.add(_Popup(text: label, color: color, lane: lane));
+    _burst(kind == _GateKind.sub ? 14 : 12,
+        kind == _GateKind.sub ? const Color(0xFFFF5252) : const Color(0xFFFFD54A));
+    SystemSound.play(SystemSoundType.click);
     if (_crowd < 0) _crowd = 0; // ölüm kontrolü dışarıda (died bayrağı)
   }
 
@@ -315,6 +379,8 @@ class _GameScreenState extends State<GameScreen>
       body: LayoutBuilder(
         builder: (context, constraints) {
           final s = constraints.biggest;
+          _viewW = s.width;
+          _viewH = s.height;
           return GestureDetector(
             onHorizontalDragUpdate: (d) => _onDragUpdate(d, s.width),
             behavior: HitTestBehavior.opaque,
@@ -635,6 +701,15 @@ class _GamePainter extends CustomPainter {
       );
     }
 
+    // Bulutlar (yavaşça sürüklenir)
+    _paintClouds(canvas, w);
+
+    // Adalar (denizde, paralaks)
+    for (final isl in state._islands) {
+      if (isl.z <= -2 || isl.z > _GameScreenState.viewDist) continue;
+      _paintIsland(canvas, isl);
+    }
+
     // Yol (pembe yamuk)
     final road = Path()
       ..moveTo(w / 2 - 26, horizon)
@@ -694,6 +769,16 @@ class _GamePainter extends CustomPainter {
     // Kalabalık
     _paintCrowd(canvas, w, h);
 
+    // Parçacıklar (konfeti / kıvılcım)
+    for (final p in state._particles) {
+      final alpha = (1 - p.age / 1.0).clamp(0.0, 1.0);
+      canvas.drawCircle(
+        Offset(p.x, p.y),
+        p.size,
+        Paint()..color = p.color.withOpacity(alpha),
+      );
+    }
+
     // Pop-up'lar (+60, -25...)
     for (final p in state._popups) {
       final alpha = (1 - p.age / 1.3).clamp(0.0, 1.0);
@@ -723,6 +808,79 @@ class _GamePainter extends CustomPainter {
     }
 
     canvas.restore();
+
+    // Hız vinyeti (hızlanınca kenarlar kararır)
+    final v = ((state._speed - 10.5) / 6).clamp(0.0, 1.0);
+    if (v > 0.01) {
+      final vignette = Paint()
+        ..shader = RadialGradient(
+          center: const Alignment(0, 0),
+          radius: 0.95,
+          colors: [Colors.transparent, Colors.black.withOpacity(0.42 * v)],
+          stops: const [0.62, 1.0],
+        ).createShader(Rect.fromLTWH(0, 0, w, h));
+      canvas.drawRect(Rect.fromLTWH(0, 0, w, h), vignette);
+    }
+  }
+
+  void _paintClouds(Canvas canvas, double w) {
+    final cloudPaint = Paint()..color = Colors.white.withOpacity(0.85);
+    final specs = [
+      [0.15, 0.06, 34.0, 1.0],
+      [0.55, 0.16, 26.0, 0.75],
+      [0.85, 0.05, 40.0, 1.15],
+      [0.35, 0.20, 20.0, 0.6],
+    ];
+    for (final spec in specs) {
+      final baseX = ((spec[0] as double) * w + state._t * 14) % (w + 260) - 130;
+      final cy = (spec[1] as double) * size.height;
+      final s = spec[2] as double;
+      final a = spec[3] as double;
+      final p = Paint()..color = cloudPaint.color.withOpacity(0.34 * a + 0.28);
+      canvas.drawOval(Rect.fromCenter(center: Offset(baseX, cy), width: s * 2.1, height: s * 0.72), p);
+      canvas.drawOval(Rect.fromCenter(center: Offset(baseX - s * 0.8, cy + s * 0.16), width: s * 1.3, height: s * 0.55), p);
+      canvas.drawOval(Rect.fromCenter(center: Offset(baseX + s * 0.8, cy + s * 0.18), width: s * 1.25, height: s * 0.5), p);
+    }
+  }
+
+  void _paintIsland(Canvas canvas, _IslandEnt isl) {
+    final z = isl.z;
+    final y = _yFor(z);
+    final scale = _scaleFor(z);
+    final offset = (_halfWFor(z) + 30 + 60 * scale) * (isl.left ? -1 : 1);
+    final x = _xFor(z, 0) + offset;
+    final r = 44 * scale + 8;
+
+    // Ada gövdesi
+    final hill = Path()
+      ..moveTo(x - r, y)
+      ..quadraticBezierTo(x, y - r * 1.5, x + r, y)
+      ..close();
+    canvas.drawPath(hill, Paint()..color = const Color(0xFF2D6A4F));
+
+    // Palmiye gövdesi
+    final trunkTop = Offset(x, y - r * 1.28);
+    canvas.drawLine(
+      Offset(x, y - r * 0.7),
+      trunkTop,
+      Paint()
+        ..color = const Color(0xFF5B3A1E)
+        ..strokeWidth = 4.5 * scale + 1.5
+        ..strokeCap = StrokeCap.round,
+    );
+    // Palmiye yaprakları
+    final leafPaint = Paint()
+      ..color = const Color(0xFF40916C)
+      ..strokeWidth = 3.2 * scale + 1.2
+      ..strokeCap = StrokeCap.round;
+    for (var i = 0; i < 6; i++) {
+      final ang = (i / 6) * pi * 2 + 0.4;
+      final end = Offset(
+        trunkTop.dx + cos(ang) * r * 0.62,
+        trunkTop.dy + sin(ang) * r * 0.28 - 4 * scale,
+      );
+      canvas.drawLine(trunkTop, end, leafPaint);
+    }
   }
 
   void _paintCrowd(Canvas canvas, double w, double h) {
@@ -738,8 +896,20 @@ class _GamePainter extends CustomPainter {
       Paint()..color = Colors.black38,
     );
 
-    final figurePaint = Paint()..color = const Color(0xFF1E88E5);
-    final figurePaintLight = Paint()..color = const Color(0xFF4FC3F7);
+    // Büyük kalabalık aurası
+    if (state._crowd >= 60) {
+      final pulse = 1 + sin(state._t * 4) * 0.08;
+      canvas.drawOval(
+        Rect.fromCenter(center: Offset(cx, groundY - 30), width: maxR * 2.6 * pulse, height: maxR * 2.2 * pulse),
+        Paint()
+          ..shader = RadialGradient(
+            colors: [Colors.white.withOpacity(0.30), Colors.transparent],
+          ).createShader(Rect.fromCenter(center: Offset(cx, groundY - 30), width: maxR * 2.6, height: maxR * 2.2)),
+      );
+    }
+
+    const bodyColors = [Color(0xFF1E88E5), Color(0xFF2196F3), Color(0xFF1565C0)];
+    const headColors = [Color(0xFF4FC3F7), Color(0xFF81D4FA), Color(0xFF29B6F6)];
     final outline = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.1
@@ -753,9 +923,11 @@ class _GamePainter extends CustomPainter {
       final ox = cos(theta) * r + wobble;
       final oy = sin(theta) * r * 0.55; // yassı küme
       final depth = ((oy + maxR * 0.55) / (maxR * 1.1)).clamp(0.0, 1.0); // 0=arka, 1=ön
-      final fs = (0.62 + 0.55 * depth) * bounce; // figür ölçeği
+      final heightVar = 0.9 + (i % 5) * 0.07;
+      final fs = (0.62 + 0.55 * depth) * bounce * heightVar; // figür ölçeği
       final fx = cx + ox;
       final fy = groundY - 8 + oy;
+      final shade = i % 3;
 
       // Bacaklar (koşma animasyonu)
       final legPhase = sin(state._t * 13 + i * 1.7) * 2.2 * fs;
@@ -770,12 +942,40 @@ class _GamePainter extends CustomPainter {
         Rect.fromLTWH(fx - bodyW / 2, fy - 17 * fs, bodyW, bodyH),
         Radius.circular(bodyW / 2),
       );
-      canvas.drawRRect(bodyR, figurePaint);
+      canvas.drawRRect(bodyR, Paint()..color = bodyColors[shade]);
       canvas.drawRRect(bodyR, outline);
 
+      // Kollar (sallanır)
+      final armSwing = sin(state._t * 13 + i * 1.7) * 4 * fs;
+      final armPaint = Paint()
+        ..color = bodyColors[shade]
+        ..strokeWidth = 2.4 * fs
+        ..strokeCap = StrokeCap.round;
+      canvas.drawLine(
+        Offset(fx - bodyW / 2, fy - 14 * fs),
+        Offset(fx - bodyW / 2 - 3.5 * fs, fy - 8 * fs + armSwing),
+        armPaint,
+      );
+      canvas.drawLine(
+        Offset(fx + bodyW / 2, fy - 14 * fs),
+        Offset(fx + bodyW / 2 + 3.5 * fs, fy - 8 * fs - armSwing),
+        armPaint,
+      );
+
       // Baş
-      canvas.drawCircle(Offset(fx, fy - 19.5 * fs), 4.6 * fs, figurePaintLight);
+      canvas.drawCircle(Offset(fx, fy - 19.5 * fs), 4.6 * fs, Paint()..color = headColors[shade]);
       canvas.drawCircle(Offset(fx, fy - 19.5 * fs), 4.6 * fs, outline);
+
+      // Ön sıradakilere kızgın kaşlar
+      if (depth > 0.82) {
+        final browPaint = Paint()
+          ..color = const Color(0xFF01579B)
+          ..strokeWidth = 1.1 * fs
+          ..strokeCap = StrokeCap.round;
+        final eyeY = fy - 20 * fs;
+        canvas.drawLine(Offset(fx - 3.4 * fs, eyeY - 1.4 * fs), Offset(fx - 0.8 * fs, eyeY + 0.4 * fs), browPaint);
+        canvas.drawLine(Offset(fx + 3.4 * fs, eyeY - 1.4 * fs), Offset(fx + 0.8 * fs, eyeY + 0.4 * fs), browPaint);
+      }
     }
   }
 
@@ -922,6 +1122,18 @@ class _GamePainter extends CustomPainter {
         ..strokeWidth = r * 0.28
         ..color = const Color(0xFF7A4E00),
     );
+    // Parlak süpürme
+    final sweep = (state._t * 2.6 + z * 0.05) % 2 - 1; // -1..1 döngü
+    if (sweep.abs() < 0.5) {
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: Offset(x + sweep * r * 1.2, y - r * 0.25),
+          width: r * 0.55,
+          height: r * 0.9,
+        ),
+        Paint()..color = Colors.white.withOpacity(0.75 * (1 - sweep.abs() * 2)),
+      );
+    }
   }
 
   @override
