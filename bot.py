@@ -97,7 +97,9 @@ def run_live(cfg, duration_minutes=0, use_testnet=False):
                            testnet=cfg.testnet)
     strategy = TrendRiderStrategy()
     engine = _make_engine(cfg)
-    mode_name = "TESTNET" if use_testnet else "PAPER"
+    mode_name = "PAPER"
+    if use_testnet:
+        mode_name = "TESTNET" if cfg.testnet else "GERÇEK PARA"
     print(f"\n{mode_name} modu başladı | semboller: {', '.join(cfg.symbols)} | "
           f"mum: {cfg.interval} | bakiye: {cfg.starting_balance:,.0f} USDT")
     print("Durdurmak için Ctrl+C\n")
@@ -215,6 +217,16 @@ def main():
             print("HATA: testnet modu için .env dosyasına BINANCE_API_KEY ve "
                   "BINANCE_API_SECRET eklemelisin (Binance Testnet'ten al).")
             sys.exit(1)
+        if not cfg.testnet:
+            # GERÇEK para koruması: yanlışlıkla gerçek hesapta işlem yapılmasın
+            print("\n" + "=" * 56)
+            print("  ⚠️  DİKKAT: BINANCE_TESTNET=false — bu GERÇEK Binance")
+            print("  hesabında GERÇEK PARA ile işlem yapacak!")
+            print("=" * 56)
+            confirm = input("Devam etmek için 'GERCEK' yaz: ").strip()
+            if confirm != "GERCEK":
+                print("İptal edildi. Hiçbir işlem yapılmadı.")
+                sys.exit(1)
         run_live(cfg, duration_minutes=args.duration, use_testnet=True)
     else:
         run_live(cfg, duration_minutes=args.duration, use_testnet=False)
