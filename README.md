@@ -68,7 +68,14 @@ test etmek istersen Binance Testnet kullanılabilir:
 
 ```bash
 cp .env.example .env
-# .env içine BINANCE_API_KEY ve BINANCE_API_SECRET ekle
+```
+
+Sonra `.env` dosyasını açıp şu satırları doldur:
+
+```
+BINANCE_API_KEY=buraya_api_keyini_yaz
+BINANCE_API_SECRET=buraya_gizli_anahtarini_yaz
+BINANCE_TESTNET=true
 ```
 
 4. Çalıştır:
@@ -76,6 +83,12 @@ cp .env.example .env
 ```bash
 python bot.py --mode testnet
 ```
+
+> ⚠️ **Kritik:** Anahtarları **testnet.binance.vision** adresinden almalısın.
+> Gerçek Binance hesabından (binance.com) alınan anahtarlar testnet'te
+> çalışmaz. `BINANCE_TESTNET=false` yaparsan bot **gerçek para** ile işlem
+> yapar — bot bu durumda senden onay ister ama yine de dikkatli ol.
+> Anahtarları kimseyle paylaşma, `.env` dosyasını git'e ekleme.
 
 > 🔑 API anahtarlarını **asla** kimseyle (ben dahil) paylaşma ve git'e ekleme.
 > `.env` dosyası `.gitignore`'da zaten.
