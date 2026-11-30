@@ -28,6 +28,9 @@ jobs:
       - name: Flutter sürümü
         run: flutter --version
 
+      - name: Android platform dosyalarını üret (repoda android/ yok)
+        run: flutter create . --platforms=android --org com.cemilkorkmaz --project-name api_cumbusu
+
       - name: Bağımlılıklar
         run: flutter pub get
 
@@ -38,7 +41,7 @@ jobs:
       - name: APK derle (release)
         run: flutter build apk --release
 
-      - name: APK'yı repo köküne kopyala
+      - name: APK'yı yeniden adlandır
         run: cp build/app/outputs/flutter-apk/app-release.apk ../api-cumbusu-v1.0.0.apk
 
       - name: Release'e yükle
