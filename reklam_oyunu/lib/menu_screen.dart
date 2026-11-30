@@ -1,5 +1,6 @@
 /// Ana menü: reklam afişi estetiği ile koşuya davet.
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 
