@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 
 import 'ad_texts.dart';
 import 'game_screen.dart';
-import 'merge_screen.dart';
 import 'save_data.dart';
 
 class MenuScreen extends StatefulWidget {
@@ -64,11 +63,11 @@ class _MenuScreenState extends State<MenuScreen>
             children: [
               // Güneş
               Positioned(
-                top: size.height * 0.22,
+                top: size.height * 0.16,
                 left: 0,
                 right: 0,
                 child: const Center(
-                  child: Icon(Icons.wb_sunny, size: 120, color: Color(0xFFFFD54A)),
+                  child: Icon(Icons.wb_sunny, size: 110, color: Color(0xFFFFD54A)),
                 ),
               ),
               Padding(
@@ -79,32 +78,26 @@ class _MenuScreenState extends State<MenuScreen>
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        _chip(
-                          Icons.monetization_on,
-                          '${save.totalCoins}',
-                          Colors.amber,
-                        ),
-                        _chip(
-                          Icons.emoji_events,
-                          'Rekor: ${save.highScore}',
-                          Colors.lightBlueAccent,
-                        ),
+                        _chip(Icons.monetization_on, '${save.totalCoins}', Colors.amber),
+                        _chip(Icons.straighten, 'Rekor: ${save.bestDistance} m',
+                            Colors.lightBlueAccent),
+                        _chip(Icons.groups, '${save.maxCrowd}', Colors.greenAccent),
                       ],
                     ),
                     const Spacer(flex: 3),
 
                     // Logo
                     const Text(
-                      'CRYBO',
+                      'CROWD',
                       style: TextStyle(
-                        fontSize: 72,
+                        fontSize: 64,
                         fontWeight: FontWeight.w900,
                         fontStyle: FontStyle.italic,
-                        color: Colors.amber,
-                        letterSpacing: -2,
+                        color: Colors.lightBlueAccent,
+                        letterSpacing: -1,
                         shadows: [
                           Shadow(offset: Offset(3, 3), color: Colors.black54),
-                          Shadow(blurRadius: 18, color: Colors.amberAccent),
+                          Shadow(blurRadius: 18, color: Colors.lightBlueAccent),
                         ],
                       ),
                     ),
@@ -134,6 +127,11 @@ class _MenuScreenState extends State<MenuScreen>
                           fontSize: 13,
                         ),
                       ),
+                    ),
+                    const SizedBox(height: 2),
+                    const Text(
+                      'Mavi orduyu büyüt, kapılardan geç',
+                      style: TextStyle(color: Colors.white54, fontSize: 12),
                     ),
                     const Spacer(flex: 2),
 
@@ -172,24 +170,6 @@ class _MenuScreenState extends State<MenuScreen>
                     ),
                     const Spacer(flex: 2),
 
-                    // İkincil düğmeler
-                    SizedBox(
-                      width: size.width * 0.78,
-                      child: OutlinedButton.icon(
-                        onPressed: _openWorkshop,
-                        icon: const Text('🃏', style: TextStyle(fontSize: 20)),
-                        label: const Text(
-                          'KART ATÖLYESİ — BİRLEŞTİR!',
-                          style: TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: Colors.amberAccent,
-                          side: const BorderSide(color: Colors.amberAccent, width: 2),
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
                     SizedBox(
                       width: size.width * 0.78,
                       child: TextButton(
@@ -256,14 +236,7 @@ class _MenuScreenState extends State<MenuScreen>
     await Navigator.of(context).push(
       MaterialPageRoute(builder: (_) => GameScreen(save: save)),
     );
-    setState(() {}); // cüzdan/rekor güncellendi olabilir
-  }
-
-  Future<void> _openWorkshop() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => MergeScreen(save: save)),
-    );
-    setState(() {});
+    setState(() {}); // cüzdan/rekor güncellendi
   }
 
   void _showRules() {
@@ -272,13 +245,14 @@ class _MenuScreenState extends State<MenuScreen>
       builder: (context) => AlertDialog(
         title: const Text('Nasıl Oynanır?'),
         content: const Text(
-          '• Ekrana dokun: zıpla (havada bir kez daha = çift zıplama)\n'
-          '• Her 8 coin → bir tier büyürsün (en fazla 5)\n'
-          '• Kırmızı mumlardan ve Korku Kuşlarından kaç\n'
-          '• Coinler 10’luklara gelince kart düşer\n'
-          '• Kart Atölyesi’nde aynı seviyeden 3 kartı birleştir: üst seviye\n'
-          '• Reklamlara asla güvenme\n\n'
-          'Kontrol: parmak = zıplama. Gerisi cesaret.',
+          '• Parmağınla sola/sağa sürüklen: kalabalığı yönlendir\n'
+          '• Mavi kapılardan geç: +40 gibi bonus alırsın (kalabalığın büyür)\n'
+          '• Altın kapı: kalabalığın x2 olur\n'
+          '• Kırmızı kapı: kalabalığının bir kısmını kaybedersin\n'
+          '• Dikenli bariyerler: kalabalığın ~%30\'u eksilir (boş tarafa kaç)\n'
+          '• Coin topla, mesafe rekoru kır\n'
+          '• Kalabalık sıfırlanırsa oyun biter\n\n'
+          'Not: Bu oyun reklamların ta kendisidir. Reklamlara asla güvenme.',
         ),
         actions: [
           TextButton(

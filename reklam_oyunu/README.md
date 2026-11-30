@@ -1,26 +1,20 @@
-# CRYBO RUN — Reklam Oyunu 🏃
+# CROWD RUN — Reklam Oyunu 🏃‍♂️🏃‍♀️
 
 > "Reklamlarda çıkan videoların başarısızlığından sıkıldınız mı?"
 > — Reklam Oyunları, Instagram
 
-Tall Man Run tarzı arcade koşu + kart birleştirme. Reklamlarla dalga geçen,
-bizim reklamımızı da yapan sahte oyun.
+Crowd City / Mob Control tarzı perspektifli **kalabalık koşusu**.
+Okyanus üstünde pembe yol, mavi insan ordusu, "+40" kapıları, dikenler.
 
 ## Oynanış
 
-- Ekrana dokun: **zıpla** (havada bir kez daha = çift zıplama)
-- **Kırmızı mumlar** ve **Korku Kuşu**'ndan kaç
-- Her **8 coin** → bir tier büyürsün (en fazla 5 tier, görsel olarak büyür)
-- Her **10 coin** → rastgele kart düşer
-- Kart Atölyesi'nde aynı seviyeden **3 kartı birleştir** → üst seviye kalıcı bonus:
-  | Kart | Etki |
-  |---|---|
-  | 🟢 Zıplama Yayı | Zıplama gücü +%8 / seviye |
-  | 🔴 Mıknatıs | Coin çekim yarıçapı +30 / seviye |
-  | 🟡 Coin Değeri | Her coin +1 değer / seviye |
-  | 🔵 Başlangıç Boyutu | Başlangıç tieri +1 / seviye |
-
-- Rekor, cüzdan, kartlar cihazda saklanır (shared_preferences)
+- Parmağınla **sola/sağa sürükle**: kalabalığı yönlendir
+- 🔵 **Mavi kapı**: `+N` kalabalığa eklenir
+- 🟡 **Altın kapı**: kalabalığın `x2` olur
+- 🔴 **Kırmızı kapı**: kalabalığın `%N`'i gider
+- ⛔ **Dikenli bariyer**: boş tarafa kaç — `~%30` kalabalık kaybedersin
+- 🪙 Coin topla, mesafe rekoru kır
+- Kalabalık **sıfıra inerse oyun biter**
 
 ## Kurulum
 
@@ -30,9 +24,5 @@ flutter pub get
 flutter run
 ```
 
-APK: hazır `game-v*` tag'i push'lanınca GitHub Actions derler → Releases.
-
-## Notlar
-
-- Bağımlılık yok (sadece shared_preferences) — her şey saf Flutter çizimi
-- "Reklam" banner'ı kasıtlıdır; fareyi üstüne koyma, zaten hiçbir şey olmuyor
+APK: `game-v*` tag'i push'lanınca GitHub Actions derler → Releases.
+v2.0.0 aynı paket adıyla (`com.cemilkorkmaz.crybo_run`) eski sürümün üstüne kurulur.

@@ -1,7 +1,7 @@
 name: crybo_run
-description: CRYBO RUN — reklamların ta kendisi olan arcade koşu + kart birleştirme oyunu.
+description: CROWD RUN — reklamların ta kendisi olan kalabalık koşusu (crowd runner).
 publish_to: 'none'
-version: 1.0.0+1
+version: 2.0.0+2
 
 environment:
   sdk: ^3.0.0

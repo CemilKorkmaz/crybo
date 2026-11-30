@@ -18,7 +18,7 @@ class CryboRunApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'CRYBO RUN — Reklam Oyunu',
+      title: 'CROWD RUN — Reklam Oyunu',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,

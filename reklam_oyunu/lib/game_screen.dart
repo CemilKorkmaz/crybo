@@ -1,32 +1,51 @@
-/// CRYBO RUN — oyun ekranı: zıpla, coin topla, büyü, çakılma.
+/// CROWD RUN — perspektifli mavi kalabalık koşusu.
+/// Kapılardan geç, kalabalığı büyüt, dikenlerden kaç.
 import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
 import 'ad_texts.dart';
-import 'merge_screen.dart';
 import 'save_data.dart';
 
-class _Obstacle {
-  double x;
-  final double width;
-  final double height;
-  final bool flying;
-  final double phase;
-  _Obstacle({
-    required this.x,
-    required this.width,
-    required this.height,
-    this.flying = false,
-    this.phase = 0,
+enum _GateKind { add, sub, mul }
+
+class _GateEnt {
+  double z; // metre cinsinden ileride
+  bool done = false; // z=0'dan bir kez geçti mi
+  final _GateKind leftKind, rightKind;
+  final double leftValue, rightValue;
+  final String leftLabel, rightLabel;
+  _GateEnt({
+    required this.z,
+    required this.leftKind,
+    required this.leftValue,
+    required this.leftLabel,
+    required this.rightKind,
+    required this.rightValue,
+    required this.rightLabel,
   });
 }
 
+class _WallEnt {
+  double z;
+  bool done = false;
+  final double laneA, laneB; // kapladığı şerit aralığı
+  _WallEnt({required this.z, required this.laneA, required this.laneB});
+}
+
 class _CoinEnt {
-  double x;
-  double y; // yerden yükseklik (px)
-  _CoinEnt({required this.x, required this.y});
+  double z;
+  double lane;
+  _CoinEnt({required this.z, required this.lane});
+}
+
+class _Popup {
+  final String text;
+  final Color color;
+  final double lane;
+  double age = 0;
+  _Popup({required this.text, required this.color, required this.lane});
 }
 
 class GameScreen extends StatefulWidget {
@@ -40,8 +59,7 @@ class GameScreen extends StatefulWidget {
 
 class _GameScreenState extends State<GameScreen>
     with SingleTickerProviderStateMixin {
-  static const double _playerX = 70;
-  static const double _gravity = 2600;
+  static const double viewDist = 120.0; // görüş mesafesi (metre)
 
   final _rng = Random();
   late final Ticker _ticker;
@@ -49,50 +67,36 @@ class _GameScreenState extends State<GameScreen>
 
   SaveData get save => widget.save;
 
-  // --- oyun durumu ---
+  // --- dünya durumu ---
   double _t = 0;
   double _distance = 0;
-  double _speed = 280;
-  double _playerH = 0; // yerden yükseklik
-  double _playerVy = 0;
-  bool _doubleJumped = false;
-  int _tier = 1;
-  int _startTier = 1;
-  int _coinCount = 0;
-  int _coinValue = 0;
-  double _obsTimer = 1.4;
-  double _coinTimer = 0.6;
-  double _toastTimer = 6.0;
+  double _speed = 8;
+  double _lane = 0; // -1 .. 1
+  int _crowd = 12;
+  int _peakCrowd = 12;
+  int _coins = 0;
+  double _nextGate = 22;
+  double _nextWall = 40;
+  double _nextCoin = 10;
+  double _toastTimer = 6;
   double _toastShow = 0;
   String _toast = '';
+  double _shake = 0;
+  double _flash = 0;
+  double _bounce = 0;
   bool _over = false;
   String _overTitle = '';
   bool _newRecord = false;
-  List<String> _drops = [];
-  double _viewW = 400;
+  int _finalDistance = 0;
 
-  final List<_Obstacle> _obstacles = [];
-  final List<_CoinEnt> _coinsList = [];
-
-  int get _jumpLevel => save.effectiveLevel('jump');
-  int get _magnetLevel => save.effectiveLevel('magnet');
-  int get _valueLevel => save.effectiveLevel('value');
-  int get _starterLevel => save.effectiveLevel('starter');
-
-  double get _jumpV => 950 * (1 + 0.08 * _jumpLevel);
-  double get _magnetR => 40 + 30.0 * _magnetLevel;
-  int get _coinEach => 1 + _valueLevel;
-  double get _playerScale => 1 + 0.32 * (_tier - 1);
-  double get _playerW => 30 * _playerScale;
-  double get _playerHeight => 74 * _playerScale;
-  int get _score => (_distance * 0.6 + _coinValue * 10).floor();
-  int get _coinsToNextTier => 8 - _coinCount % 8;
+  final List<_GateEnt> _gates = [];
+  final List<_WallEnt> _walls = [];
+  final List<_CoinEnt> _coinList = [];
+  final List<_Popup> _popups = [];
 
   @override
   void initState() {
     super.initState();
-    _startTier = (1 + _starterLevel).clamp(1, 5);
-    _tier = _startTier;
     _ticker = createTicker(_tick)..start();
   }
 
@@ -102,15 +106,13 @@ class _GameScreenState extends State<GameScreen>
     super.dispose();
   }
 
-  void _jump() {
+  int get _score => _distance.floor() + _coins * 5;
+
+  void _onDragUpdate(DragUpdateDetails d, double width) {
     if (_over) return;
-    if (_playerH <= 0) {
-      _playerVy = _jumpV;
-      _doubleJumped = false;
-    } else if (!_doubleJumped) {
-      _playerVy = _jumpV * 0.85;
-      _doubleJumped = true;
-    }
+    setState(() {
+      _lane = (_lane + d.delta.dx / (width * 0.42)).clamp(-0.92, 0.92);
+    });
   }
 
   void _tick(Duration elapsed) {
@@ -118,235 +120,262 @@ class _GameScreenState extends State<GameScreen>
     var dt = (elapsed - _last).inMicroseconds / 1e6;
     _last = elapsed;
     if (dt <= 0) return;
-    if (dt > 0.05) dt = 0.05; // takılmalarda sıçrama olmasın
+    if (dt > 0.05) dt = 0.05;
 
-    var hit = false;
+    var died = false;
     setState(() {
       _t += dt;
-      _distance += _speed * dt;
-      _speed = min(700, 280 + _distance * 0.045);
+      _speed = min(15.5, 8.0 + _distance * 0.008);
+      final dz = _speed * dt;
+      _distance += dz;
 
-      // fizik
-      _playerVy -= _gravity * dt;
-      _playerH += _playerVy * dt;
-      if (_playerH <= 0) {
-        _playerH = 0;
-        _playerVy = 0;
-        _doubleJumped = false;
+      // üretim planlaması (mesafe bazlı)
+      if (_distance >= _nextGate) {
+        _spawnGate();
+        _nextGate = _distance + 55 + _rng.nextDouble() * 35;
+      }
+      if (_distance >= _nextWall) {
+        _spawnWall();
+        _nextWall = _distance + 40 + _rng.nextDouble() * 26;
+      }
+      if (_distance >= _nextCoin) {
+        _spawnCoinArc();
+        _nextCoin = _distance + 20 + _rng.nextDouble() * 12;
       }
 
-      // engeller
-      _obsTimer -= dt;
-      if (_obsTimer <= 0) {
-        final interval =
-            (1.15 + _rng.nextDouble() * 0.9) * (280 / _speed);
-        _obsTimer = interval.clamp(0.55, 1.6);
-        final flying = _rng.nextDouble() < 0.3;
-        if (flying) {
-          _obstacles.add(_Obstacle(
-            x: _viewW + 80,
-            width: 48,
-            height: 32,
-            flying: true,
-            phase: _rng.nextDouble() * 6.28,
-          ));
-        } else {
-          _obstacles.add(_Obstacle(
-            x: _viewW + 80,
-            width: 30 + _rng.nextDouble() * 18,
-            height: 50 + _rng.nextDouble() * 100,
-          ));
+      // ilerlet
+      for (final g in _gates) {
+        g.z -= dz;
+      }
+      for (final w in _walls) {
+        w.z -= dz;
+      }
+      for (final c in _coinList) {
+        c.z -= dz;
+      }
+
+      // kapılar: z=0'ı geçince uygula (bir kez)
+      for (final g in _gates) {
+        if (!g.done && g.z <= 0) {
+          g.done = true;
+          final left = _lane < 0;
+          final kind = left ? g.leftKind : g.rightKind;
+          final value = left ? g.leftValue : g.rightValue;
+          final label = left ? g.leftLabel : g.rightLabel;
+          _applyGate(kind, value, label, left ? -0.5 : 0.5);
         }
       }
+      if (_crowd <= 0) died = true;
+      _gates.removeWhere((g) => g.z < -3);
 
-      // coin yayları
-      _coinTimer -= dt;
-      if (_coinTimer <= 0) {
-        _coinTimer = 1.15 + _rng.nextDouble() * 0.85;
-        final startX = _viewW + 70;
-        for (var i = 0; i < 5; i++) {
-          final arc = sin((i / 4) * pi) * 120;
-          _coinsList.add(_CoinEnt(x: startX + i * 46, y: 60 + arc));
+      // dikenler: z=0'ı geçince şerit çakışması varsa kes (bir kez)
+      for (final w in _walls) {
+        if (!w.done && w.z <= 0) {
+          w.done = true;
+          final playerHalf = 0.16; // kalabalığın yarı genişliği (şerit)
+          final overlap = _lane + playerHalf > w.laneA && _lane - playerHalf < w.laneB;
+          if (overlap) {
+            final kill = min(_crowd, max(4, (_crowd * 0.3).ceil()));
+            _crowd -= kill;
+            _flash = 0.7;
+            _shake = 0.65;
+            _popups.add(_Popup(text: '-$kill', color: const Color(0xFFFF5252), lane: _lane));
+            if (_crowd <= 0) {
+              _crowd = 0;
+              died = true;
+            }
+          }
         }
       }
+      _walls.removeWhere((w) => w.z < -3);
 
-      // hareket ve temizlik
-      final dx = _speed * dt;
-      for (final o in _obstacles) {
-        o.x -= dx;
-      }
-      for (final c in _coinsList) {
-        c.x -= dx;
-      }
-
-      // mıknatıs + coin toplama
-      final cx = _playerX + _playerW / 2;
-      final cy = _playerH + _playerHeight / 2;
-      final collected = <_CoinEnt>[];
-      for (final c in _coinsList) {
-        final ddx = c.x - cx;
-        final ddy = c.y - cy;
-        final d = sqrt(ddx * ddx + ddy * ddy);
-        if (d < _magnetR && d > 1) {
-          c.x -= ddx * dt * 5;
-          c.y -= ddy * dt * 5;
-        }
-        if (ddx.abs() < _playerW / 2 + 18 && ddy.abs() < _playerHeight / 2 + 18) {
-          collected.add(c);
+      // coinler
+      for (final c in _coinList) {
+        if ((c.z).abs() < 2.6 && (c.lane - _lane).abs() < 0.2) {
+          c.z = -999; // toplandı işareti
+          _coins++;
         }
       }
-      if (collected.isNotEmpty) {
-        _coinsList.removeWhere(collected.contains);
-        _coinCount += collected.length;
-        _coinValue += collected.length * _coinEach;
-        final newTier = (_startTier + _coinCount ~/ 8).clamp(1, 5);
-        if (newTier != _tier) {
-          _tier = newTier;
-          _toast = 'TIER $_tier!';
-          _toastShow = 1.6;
-        }
-      }
+      _coinList.removeWhere((c) => c.z == -999 || c.z < -3);
 
-      // çakılma kontrolü
-      final pLeft = _playerX;
-      final pRight = _playerX + _playerW;
-      final pBottom = _playerH;
-      final pTop = _playerH + _playerHeight;
-      for (final o in _obstacles) {
-        final oLeft = o.x;
-        final oRight = o.x + o.width;
-        if (oRight < pLeft || oLeft > pRight) continue;
-        double oBottom, oTop;
-        if (o.flying) {
-          final alt = 130 + sin(_t * 3.5 + o.phase) * 40;
-          oBottom = alt;
-          oTop = alt + 32;
-        } else {
-          oBottom = 0;
-          oTop = o.height;
-        }
-        if (oTop > pBottom && oBottom < pTop) {
-          hit = true;
-          return; // setState bloğundan çık, oyun sonu dışarıda halledilir
-        }
-      }
-
-      _obstacles.removeWhere((o) => o.x < -160);
-      _coinsList.removeWhere((c) => c.x < -60);
-
-      // reklam parodisi toast'ları
+      // tepe kalabalık + zamanlayıcılar
+      if (_crowd > _peakCrowd) _peakCrowd = _crowd;
       _toastTimer -= dt;
       if (_toastTimer <= 0) {
         _toast = kRunToasts[_rng.nextInt(kRunToasts.length)];
-        _toastShow = 2.4;
-        _toastTimer = 11 + _rng.nextDouble() * 4;
+        _toastShow = 2.2;
+        _toastTimer = 12 + _rng.nextDouble() * 5;
       }
       if (_toastShow > 0) _toastShow -= dt;
+      if (_shake > 0) _shake -= dt * 1.4;
+      if (_flash > 0) _flash -= dt * 1.7;
+      if (_bounce > 0) _bounce -= dt * 2.4;
+      for (final p in _popups) {
+        p.age += dt;
+      }
+      _popups.removeWhere((p) => p.age > 1.3);
     });
-    if (hit) _gameOver();
+    if (died) _gameOver();
+  }
+
+  void _applyGate(_GateKind kind, double value, String label, double lane) {
+    switch (kind) {
+      case _GateKind.add:
+        _crowd = min(400, _crowd + value.round());
+        break;
+      case _GateKind.mul:
+        _crowd = min(400, (_crowd * value).round());
+        break;
+      case _GateKind.sub:
+        _crowd = max(0, _crowd - (_crowd * value / 100).ceil());
+        break;
+    }
+    _bounce = 0.4;
+    final color = kind == _GateKind.sub
+        ? const Color(0xFFFF5252)
+        : const Color(0xFFFFFFFF);
+    _popups.add(_Popup(text: label, color: color, lane: lane));
+    if (_crowd < 0) _crowd = 0; // ölüm kontrolü dışarıda (died bayrağı)
+  }
+
+  void _spawnGate() {
+    var l = _rollGateSide();
+    var r = _rollGateSide();
+    // En az bir taraf pozitif olsun
+    if (l.$1 == _GateKind.sub && r.$1 == _GateKind.sub) {
+      final v = 20 + _rng.nextInt(25); // +20..+44
+      l = (_GateKind.add, v.toDouble(), '+$v');
+    }
+    _gates.add(_GateEnt(
+      z: viewDist,
+      leftKind: l.$1,
+      leftValue: l.$2,
+      leftLabel: l.$3,
+      rightKind: r.$1,
+      rightValue: r.$2,
+      rightLabel: r.$3,
+    ));
+  }
+
+  // (tür, değer, etiket)
+  (_GateKind, double, String) _rollGateSide() {
+    final roll = _rng.nextDouble();
+    if (roll < 0.09) {
+      return (_GateKind.mul, 2, 'x2');
+    } else if (roll < 0.22) {
+      final pct = 25 + _rng.nextInt(20); // -25%..-45%
+      return (_GateKind.sub, pct.toDouble(), '-$pct%');
+    } else {
+      final v = 20 + _rng.nextInt(45); // +20..+64
+      return (_GateKind.add, v.toDouble(), '+$v');
+    }
+  }
+
+  void _spawnWall() {
+    final gapLeft = _rng.nextBool();
+    final cut = gapLeft
+        ? -0.15 + _rng.nextDouble() * 0.3 // sol boş, sağ dolu
+        : -0.15 - _rng.nextDouble() * 0.3; // sağ boş, sol dolu
+    if (gapLeft) {
+      _walls.add(_WallEnt(z: viewDist, laneA: cut + 0.35, laneB: 1.05));
+    } else {
+      _walls.add(_WallEnt(z: viewDist, laneA: -1.05, laneB: cut - 0.35));
+    }
+  }
+
+  void _spawnCoinArc() {
+    final baseLane = (_rng.nextDouble() * 1.4) - 0.7;
+    for (var i = 0; i < 8; i++) {
+      final t = i / 7;
+      final arc = sin(t * pi) * 0.35;
+      _coinList.add(_CoinEnt(
+        z: viewDist + i * 4.0,
+        lane: (baseLane + sin(t * pi * 2) * 0.25 + arc * 0.1).clamp(-0.95, 0.95),
+      ));
+    }
   }
 
   void _gameOver() {
     if (_over) return;
-    final score = _score;
-    _newRecord = score > widget.save.highScore;
+    final distance = _distance.floor();
+    _finalDistance = distance;
+    _newRecord = distance > save.bestDistance;
     setState(() {
       _over = true;
       _overTitle = kGameOverTitles[_rng.nextInt(kGameOverTitles.length)];
     });
     _ticker.stop();
-    widget.save
-        .bankRun(
-          coinsValue: _coinValue,
-          coinsCount: _coinCount,
-          score: score,
-          tier: _tier,
-        )
-        .then((drops) {
-      if (!mounted) return;
-      setState(() => _drops = drops);
-    });
+    save.bankRun(coins: _coins, distance: distance, peakCrowd: _peakCrowd);
   }
 
   @override
   Widget build(BuildContext context) {
+    final size = MediaQuery.of(context).size;
     return Scaffold(
       body: LayoutBuilder(
         builder: (context, constraints) {
-          final size = constraints.biggest;
-          _viewW = size.width;
+          final s = constraints.biggest;
           return GestureDetector(
-            onTapDown: (_) => _jump(),
+            onHorizontalDragUpdate: (d) => _onDragUpdate(d, s.width),
             behavior: HitTestBehavior.opaque,
             child: Stack(
               children: [
                 CustomPaint(
-                  size: size,
-                  painter: _GamePainter(state: this, size: size),
+                  size: s,
+                  painter: _GamePainter(state: this, size: s),
                 ),
-                // HUD
                 SafeArea(
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        // Mesafe / skor
                         Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text(
-                              'SKOR',
-                              style: TextStyle(
-                                color: Colors.white70,
-                                fontSize: 11,
-                                letterSpacing: 3,
-                              ),
-                            ),
                             Text(
-                              '$_score',
+                              '${_distance.floor()} m',
                               style: const TextStyle(
                                 color: Colors.white,
-                                fontSize: 40,
+                                fontSize: 34,
                                 fontWeight: FontWeight.w900,
                                 height: 1,
                                 shadows: [
-                                  Shadow(offset: Offset(2, 2), color: Colors.black54),
+                                  Shadow(offset: Offset(2, 2), color: Colors.black45),
                                 ],
+                              ),
+                            ),
+                            Text(
+                              'SKOR $_score',
+                              style: const TextStyle(
+                                color: Colors.white70,
+                                fontSize: 12,
+                                letterSpacing: 1.5,
                               ),
                             ),
                           ],
                         ),
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
+                        Row(
                           children: [
-                            Row(
-                              children: [
-                                const Icon(Icons.monetization_on,
-                                    color: Colors.amber, size: 20),
-                                const SizedBox(width: 4),
-                                Text(
-                                  '$_coinValue',
-                                  style: const TextStyle(
-                                    color: Colors.amber,
-                                    fontWeight: FontWeight.w900,
-                                    fontSize: 20,
-                                  ),
-                                ),
-                              ],
+                            // Kalabalık sayacı
+                            _hudPill(
+                              Icons.groups,
+                              '$_crowd',
+                              Colors.lightBlueAccent,
                             ),
-                            const SizedBox(height: 2),
-                            Text(
-                              'TIER $_tier  •  sonraki: $_coinsToNextTier coin',
-                              style: const TextStyle(
-                                color: Colors.white70,
-                                fontSize: 11,
-                              ),
+                            const SizedBox(width: 8),
+                            _hudPill(
+                              Icons.monetization_on,
+                              '$_coins',
+                              Colors.amber,
                             ),
+                            const SizedBox(width: 4),
                             IconButton(
                               icon: const Icon(Icons.close, color: Colors.white54),
                               onPressed: _gameOver,
-                              tooltip: 'Turu bitir (ödüller bankaya)',
+                              tooltip: 'Turu bitir',
                             ),
                           ],
                         ),
@@ -354,16 +383,14 @@ class _GameScreenState extends State<GameScreen>
                     ),
                   ),
                 ),
-                // Reklam parodisi toast
                 if (_toastShow > 0)
                   Positioned(
-                    top: 110,
+                    top: 96,
                     left: 0,
                     right: 0,
                     child: Center(
                       child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 7),
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                         decoration: BoxDecoration(
                           color: Colors.amber,
                           borderRadius: BorderRadius.circular(6),
@@ -374,21 +401,20 @@ class _GameScreenState extends State<GameScreen>
                           style: const TextStyle(
                             color: Colors.black,
                             fontWeight: FontWeight.w900,
-                            fontSize: 14,
+                            fontSize: 13,
                           ),
                         ),
                       ),
                     ),
                   ),
-                // Sahte reklam banner'ı (hep orada)
-                Positioned(
-                  bottom: 2,
+                const Positioned(
+                  bottom: 3,
                   left: 0,
                   right: 0,
-                  child: const Text(
-                    'REKLAM • Crybo Bot: gerçek hayatta da kazandırır — Crybo’yu indir! (buraya tıklama, oyun dışında zaten)',
+                  child: Text(
+                    'REKLAM • Crybo Bot: gerçek hayatta da kazandırır — Crybo’yu indir! (buraya tıklama, zaten bir şey olmuyor)',
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.white24, fontSize: 9),
+                    style: TextStyle(color: Colors.black26, fontSize: 9),
                   ),
                 ),
                 if (_over) _buildGameOverOverlay(),
@@ -400,14 +426,29 @@ class _GameScreenState extends State<GameScreen>
     );
   }
 
-  Widget _buildGameOverOverlay() {
-    // Düşen kartları isim bazında say
-    final counts = <String, int>{};
-    for (final d in _drops) {
-      counts[d] = (counts[d] ?? 0) + 1;
-    }
-    final dropEntries = counts.entries.toList();
+  Widget _hudPill(IconData icon, String text, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.black45,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: color.withOpacity(0.6)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 16, color: color),
+          const SizedBox(width: 5),
+          Text(
+            text,
+            style: TextStyle(color: color, fontWeight: FontWeight.bold),
+          ),
+        ],
+      ),
+    );
+  }
 
+  Widget _buildGameOverOverlay() {
     return Positioned.fill(
       child: Container(
         color: Colors.black87,
@@ -429,58 +470,31 @@ class _GameScreenState extends State<GameScreen>
                 ),
                 const SizedBox(height: 14),
                 Text(
-                  'SKOR: $_score',
+                  '$_finalDistance m',
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     color: Colors.amber,
                     fontWeight: FontWeight.w900,
-                    fontSize: 38,
+                    fontSize: 44,
                   ),
                 ),
                 if (_newRecord)
                   const Padding(
-                    padding: EdgeInsets.only(top: 4),
+                    padding: EdgeInsets.only(top: 2),
                     child: Text(
-                      '🏆 YENİ REKOR!',
+                      '🏆 YENİ MESAFE REKORU!',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         color: Colors.amberAccent,
-                        fontSize: 18,
+                        fontSize: 16,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
                   ),
-                const SizedBox(height: 16),
-                _statRow('Toplanan coin', '$_coinValue'),
-                _statRow('En yüksek tier', 'T$_tier'),
-                _statRow('Kat edilen mesafe', '${_distance.floor()} px'),
-                const SizedBox(height: 16),
-                if (dropEntries.isNotEmpty) ...[
-                  const Text(
-                    'DÜŞEN KARTLAR',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: Colors.lightBlueAccent,
-                      letterSpacing: 2,
-                      fontSize: 12,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  for (final e in dropEntries)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 2),
-                      child: Text(
-                        '${_cardTitle(e.key)}  ×${e.value}',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: Colors.white),
-                      ),
-                    ),
-                ] else
-                  const Text(
-                    'Kart düşmedi (her 10 coin = 1 kart)',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.white38, fontSize: 12),
-                  ),
+                const SizedBox(height: 18),
+                _statRow('Toplanan coin', '$_coins'),
+                _statRow('En büyük kalabalık', '$_peakCrowd'),
+                _statRow('Skor', '$_score'),
                 const SizedBox(height: 20),
                 ElevatedButton(
                   onPressed: () {
@@ -496,25 +510,9 @@ class _GameScreenState extends State<GameScreen>
                     padding: const EdgeInsets.symmetric(vertical: 16),
                   ),
                   child: const Text(
-                    'TEKRAR OYNA!',
+                    'TEKRAR KOŞ!',
                     style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900),
                   ),
-                ),
-                const SizedBox(height: 8),
-                OutlinedButton(
-                  onPressed: () {
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => MergeScreen(save: widget.save),
-                      ),
-                    );
-                  },
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.amberAccent,
-                    side: const BorderSide(color: Colors.amberAccent),
-                    padding: const EdgeInsets.symmetric(vertical: 13),
-                  ),
-                  child: const Text('KART ATÖLYESİ’NE GİT'),
                 ),
                 const SizedBox(height: 8),
                 TextButton(
@@ -528,13 +526,6 @@ class _GameScreenState extends State<GameScreen>
         ),
       ),
     );
-  }
-
-  String _cardTitle(String drop) {
-    final parts = drop.split(':');
-    final type = parts[0];
-    final level = parts.length > 1 ? parts[1] : '1';
-    return '${kCardNames[type] ?? type} Lv$level';
   }
 
   Widget _statRow(String label, String value) {
@@ -557,262 +548,380 @@ class _GameScreenState extends State<GameScreen>
   }
 }
 
-/// Tüm sahneyi çizen ressam.
+/// Perspektif sahne ressamı.
 class _GamePainter extends CustomPainter {
   _GamePainter({required this.state, required this.size});
 
   final _GameScreenState state;
   final Size size;
 
-  static const double groundRatio = 0.78;
+  static const double horizonRatio = 0.30;
+
+  double get horizonY => size.height * horizonRatio;
+
+  // z (metre uzaklık) -> ekran konumu + ölçek
+  double _eased(double z) {
+    final p = (1 - z / _GameScreenState.viewDist).clamp(0.0, 1.0);
+    return pow(p, 1.75).toDouble();
+  }
+
+  double _yFor(double z) => horizonY + (size.height - horizonY) * _eased(z);
+
+  double _halfWFor(double z) => 26 + (size.width * 0.72 - 26) * _eased(z);
+
+  double _scaleFor(double z) => 0.10 + 1.05 * _eased(z);
+
+  double _xFor(double z, double lane) =>
+      size.width / 2 + lane * (_halfWFor(z) - 6);
 
   @override
   void paint(Canvas canvas, Size canvasSize) {
     final w = canvasSize.width;
     final h = canvasSize.height;
-    final groundY = h * groundRatio;
+    final horizon = horizonY;
+
+    // Sarsıntı
+    double shakeX = 0, shakeY = 0;
+    if (state._shake > 0) {
+      shakeX = sin(state._t * 47) * state._shake * 14;
+      shakeY = cos(state._t * 39) * state._shake * 10;
+    }
+    canvas.save();
+    canvas.translate(shakeX, shakeY);
 
     // Gökyüzü
     final sky = Paint()
       ..shader = const LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
-        colors: [Color(0xFF1A0533), Color(0xFF4A154B), Color(0xFFB34700)],
-      ).createShader(Rect.fromLTWH(0, 0, w, groundY));
-    canvas.drawRect(Rect.fromLTWH(0, 0, w, groundY), sky);
-
-    // Yıldızlar (sabit sahte gökyüzü)
-    final starPaint = Paint()..color = Colors.white24;
-    for (var i = 0; i < 40; i++) {
-      final sx = ((i * 97.3) % w);
-      final sy = ((i * 53.7) % (groundY * 0.45));
-      canvas.drawCircle(Offset(sx, sy), (i % 3) * 0.5 + 0.6, starPaint);
-    }
+        colors: [Color(0xFF3D5A80), Color(0xFF98C1D9), Color(0xFFFFE5D9)],
+      ).createShader(Rect.fromLTWH(0, 0, w, horizon));
+    canvas.drawRect(Rect.fromLTWH(0, 0, w, horizon), sky);
 
     // Güneş
-    final sunY = groundY - 40 - 60 * sin(state._t * 0.2);
     canvas.drawCircle(
-      Offset(w * 0.78, sunY),
-      52,
+      Offset(w * 0.82, horizon * 0.72),
+      34,
       Paint()
-        ..color = const Color(0xFFFFD54A)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 30),
+        ..color = const Color(0xFFFFD60A)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 22),
     );
     canvas.drawCircle(
-      Offset(w * 0.78, sunY),
-      38,
-      Paint()..color = const Color(0xFFFFE082),
+      Offset(w * 0.82, horizon * 0.72),
+      24,
+      Paint()..color = const Color(0xFFFFE66D),
     );
 
-    // Uzak bina silsilesi (paralaks)
-    final skylinePaint = Paint()..color = const Color(0xFF2A0939);
-    const buildingW = 130.0;
-    const count = 26;
-    final shift = (state._distance * 0.35) % (buildingW * count);
-    for (var i = -1; i < count + 1; i++) {
-      final raw = i * buildingW - shift;
-      final bh = 50 + (((i + 100) * 2654435761) % 1000) / 1000 * 170;
-      canvas.drawRect(
-        Rect.fromLTWH(raw, groundY - bh, buildingW - 18, bh),
-        skylinePaint,
+    // Deniz (iki yanda)
+    final sea = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Color(0xFF4CC9F0), Color(0xFF0077B6)],
+      ).createShader(Rect.fromLTWH(0, horizon, w, h - horizon));
+    canvas.drawRect(Rect.fromLTWH(0, horizon, w, h - horizon), sea);
+    // Dalga pırıltısı
+    final wavePaint = Paint()..color = Colors.white24;
+    for (var i = 0; i < 9; i++) {
+      final wy = horizon + (h - horizon) * (i / 9) + sin(state._t * 1.6 + i) * 3;
+      final ww = (i + 3) * 34.0;
+      canvas.drawOval(
+        Rect.fromCenter(
+          center: Offset((i * 173 + state._t * 40) % (w + 200) - 100, wy),
+          width: ww,
+          height: 2.2,
+        ),
+        wavePaint,
       );
     }
 
-    // Zemin
-    final groundPaint = Paint()..color = const Color(0xFF1B1030);
-    canvas.drawRect(Rect.fromLTWH(0, groundY, w, h - groundY), groundPaint);
-    canvas.drawRect(
-      Rect.fromLTWH(0, groundY, w, 4),
-      Paint()..color = const Color(0xFFFF6D00),
-    );
-    // Şerit çizgileri (hareket eder)
-    final dashPaint = Paint()..color = Colors.white12;
-    final dashShift = state._distance % 90;
-    for (var x = -dashShift; x < w; x += 90) {
+    // Yol (pembe yamuk)
+    final road = Path()
+      ..moveTo(w / 2 - 26, horizon)
+      ..lineTo(w / 2 + 26, horizon)
+      ..lineTo(w / 2 + size.width * 0.72, h)
+      ..lineTo(w / 2 - size.width * 0.72, h)
+      ..close();
+    final roadPaint = Paint()
+      ..shader = const LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [Color(0xFFF9F0FA), Color(0xFFEAD9EE)],
+      ).createShader(Rect.fromLTWH(0, horizon, w, h - horizon));
+    canvas.drawPath(road, roadPaint);
+
+    // Yol kenar çizgileri
+    final curb = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 6
+      ..color = const Color(0xFFFFFFFF);
+    canvas.drawLine(Offset(w / 2 - 26, horizon), Offset(w / 2 - size.width * 0.72, h), curb);
+    canvas.drawLine(Offset(w / 2 + 26, horizon), Offset(w / 2 + size.width * 0.72, h), curb);
+
+    // Hız çizgileri (yolda akan şerit)
+    final dashPaint = Paint()..color = const Color(0xFFD8C6DE);
+    for (var k = 0; k < 14; k++) {
+      final z = ((k * 11.0) - (state._distance % 11)).clamp(0.0, 200.0);
+      if (z <= 0.5) continue;
+      final y = _yFor(z);
+      final dashW = 30 * _scaleFor(z);
       canvas.drawRRect(
         RRect.fromRectAndRadius(
-          Rect.fromLTWH(x, groundY + (h - groundY) / 2 - 3, 44, 6),
-          const Radius.circular(3),
+          Rect.fromCenter(center: Offset(w / 2, y), width: dashW, height: 3 * _scaleFor(z) + 1),
+          const Radius.circular(2),
         ),
         dashPaint,
       );
     }
 
+    // --- Z'ye göre uzaktan yakına çiz ---
+    // Duvarlar (dikenler)
+    for (final wall in state._walls) {
+      if (wall.z <= -2 || wall.z > _GameScreenState.viewDist) continue;
+      _paintWall(canvas, wall);
+    }
+    // Kapılar
+    for (final gate in state._gates) {
+      if (gate.z <= -2 || gate.z > _GameScreenState.viewDist) continue;
+      _paintGate(canvas, gate);
+    }
     // Coinler
-    for (final c in state._coinsList) {
-      final cy = groundY - c.y;
-      canvas.drawCircle(
-        Offset(c.x, cy),
-        12,
-        Paint()..color = const Color(0xFFFFC107),
-      );
-      canvas.drawCircle(
-        Offset(c.x, cy),
-        12,
-        Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.5
-          ..color = const Color(0xFF7A4E00),
-      );
-      canvas.drawCircle(
-        Offset(c.x - 3, cy - 3),
-        3.5,
-        Paint()..color = const Color(0xFFFFF59D),
-      );
-      _paintText(canvas, 'C', Offset(c.x - 5.5, cy - 8), 13,
-          const Color(0xFF5D3A00), FontWeight.w900);
+    for (final coin in state._coinList) {
+      if (coin.z <= -2 || coin.z > _GameScreenState.viewDist) continue;
+      _paintCoin(canvas, coin);
     }
 
-    // Engeller
-    for (final o in state._obstacles) {
-      if (o.flying) {
-        final alt = 130 + sin(state._t * 3.5 + o.phase) * 40;
-        _paintBird(canvas, o.x, groundY - alt - 16, state._t, o.phase);
-      } else {
-        _paintCandle(canvas, o.x, groundY, o.width, o.height);
-      }
-    }
+    // Kalabalık
+    _paintCrowd(canvas, w, h);
 
-    // Oyuncu (uzun ve yeşil, elbette)
-    _paintPlayer(canvas, groundY);
-  }
-
-  void _paintCandle(Canvas canvas, double x, double groundY, double w,
-      double height) {
-    final bodyTop = groundY - height;
-    // Mum fitili
-    canvas.drawRect(
-      Rect.fromLTWH(x + w / 2 - 3, bodyTop - 18, 6, 22),
-      Paint()..color = const Color(0xFFB71C1C),
-    );
-    // Gövde
-    final body = RRect.fromRectAndRadius(
-      Rect.fromLTWH(x, bodyTop, w, height),
-      const Radius.circular(5),
-    );
-    canvas.drawRRect(body, Paint()..color = const Color(0xFFEF5350));
-    canvas.drawRRect(
-      body,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2
-        ..color = const Color(0xFF8E0000),
-    );
-    // Düşüş oku
-    final arrowPaint = Paint()..color = Colors.white;
-    final cx = x + w / 2;
-    final arrowY = bodyTop + height * 0.35;
-    final path = Path()
-      ..moveTo(cx - 9, arrowY)
-      ..lineTo(cx + 9, arrowY)
-      ..lineTo(cx, arrowY + 16)
-      ..close();
-    canvas.drawPath(path, arrowPaint);
-  }
-
-  void _paintBird(
-      Canvas canvas, double x, double centerY, double t, double phase) {
-    final flap = sin(t * 9 + phase) * 10;
-    final body = Paint()..color = const Color(0xFF90A4AE);
-    canvas.drawOval(
-      Rect.fromCenter(center: Offset(x + 24, centerY), width: 44, height: 26),
-      body,
-    );
-    // Kanat
-    final wing = Path()
-      ..moveTo(x + 24, centerY)
-      ..lineTo(x + 6, centerY - 14 - flap)
-      ..lineTo(x + 40, centerY - 8 - flap)
-      ..close();
-    canvas.drawPath(wing, Paint()..color = const Color(0xFF607D8B));
-    // Göz (kızgın)
-    canvas.drawCircle(
-        Offset(x + 38, centerY - 3), 3.2, Paint()..color = Colors.white);
-    canvas.drawCircle(
-        Offset(x + 39.2, centerY - 3), 1.5, Paint()..color = Colors.red);
-    // Gaga
-    final beak = Path()
-      ..moveTo(x + 46, centerY)
-      ..lineTo(x + 56, centerY + 3)
-      ..lineTo(x + 46, centerY + 6)
-      ..close();
-    canvas.drawPath(beak, Paint()..color = Colors.orange);
-  }
-
-  void _paintPlayer(Canvas canvas, double groundY) {
-    final s = state._playerScale;
-    final pw = state._playerW;
-    final ph = state._playerHeight;
-    final px = _GameScreenState._playerX;
-    final py = groundY - state._playerH - ph; // üst y
-
-    // Bacaklar
-    final legSwing =
-        state._playerH <= 0 ? sin(state._t * (state._speed / 22)) * 8 : 0.0;
-    final legPaint = Paint()..color = const Color(0xFF00695C);
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        Rect.fromLTWH(px + pw * 0.22, groundY - state._playerH - 14 + legSwing, 9 * s, 16),
-        const Radius.circular(4),
-      ),
-      legPaint,
-    );
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        Rect.fromLTWH(px + pw * 0.62, groundY - state._playerH - 14 - legSwing, 9 * s, 16),
-        const Radius.circular(4),
-      ),
-      legPaint,
-    );
-
-    // Gövde (uzun hap)
-    final body = RRect.fromRectAndRadius(
-      Rect.fromLTWH(px, py, pw, ph),
-      Radius.circular(pw / 2),
-    );
-    canvas.drawRRect(body, Paint()..color = const Color(0xFF26C6DA));
-    canvas.drawRRect(
-      body,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.5
-        ..color = const Color(0xFF00838F),
-    );
-
-    // Gözler
-    final eyeY = py + ph * 0.22;
-    canvas.drawCircle(
-        Offset(px + pw * 0.62, eyeY), 5.5 * s, Paint()..color = Colors.white);
-    canvas.drawCircle(
-        Offset(px + pw * 0.68, eyeY), 2.6 * s, Paint()..color = Colors.black);
-
-    // Tier yıldızları
-    for (var i = 0; i < state._tier; i++) {
-      _paintText(
-        canvas,
-        '★',
-        Offset(px + 2 + i * 16.0, py - 22),
-        13,
-        const Color(0xFFFFD54A),
-        FontWeight.bold,
-      );
-    }
-  }
-
-  void _paintText(Canvas canvas, String text, Offset topLeft, double fontSize,
-      Color color, FontWeight weight) {
-    final tp = TextPainter(
-      text: TextSpan(
-        text: text,
-        style: TextStyle(
-          color: color,
-          fontSize: fontSize,
-          fontWeight: weight,
+    // Pop-up'lar (+60, -25...)
+    for (final p in state._popups) {
+      final alpha = (1 - p.age / 1.3).clamp(0.0, 1.0);
+      final y = h * 0.72 - p.age * 55;
+      final x = w / 2 + p.lane * (w * 0.30);
+      final tp = TextPainter(
+        text: TextSpan(
+          text: p.text,
+          style: TextStyle(
+            color: p.color.withOpacity(alpha),
+            fontSize: 30,
+            fontWeight: FontWeight.w900,
+            shadows: const [Shadow(offset: Offset(2, 2), color: Colors.black54)],
+          ),
         ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    tp.paint(canvas, topLeft);
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset(x - tp.width / 2, y));
+    }
+
+    // Kırmızı hasar flaşı
+    if (state._flash > 0) {
+      canvas.drawRect(
+        Rect.fromLTWH(0, 0, w, h),
+        Paint()..color = Color.fromRGBO(255, 40, 40, (state._flash * 0.35).clamp(0.0, 0.4)),
+      );
+    }
+
+    canvas.restore();
+  }
+
+  void _paintCrowd(Canvas canvas, double w, double h) {
+    final groundY = h * 0.86;
+    final cx = w / 2 + state._lane * (w * 0.31);
+    final bounce = 1 + state._bounce * 0.35;
+    final drawn = min(state._crowd, 110);
+    final maxR = (34 + 30 * sqrt(min(state._crowd, 300) / 300)) * bounce;
+
+    // Gölge
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset(cx, groundY + 10), width: maxR * 2.3, height: 18),
+      Paint()..color = Colors.black38,
+    );
+
+    final figurePaint = Paint()..color = const Color(0xFF1E88E5);
+    final figurePaintLight = Paint()..color = const Color(0xFF4FC3F7);
+    final outline = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.1
+      ..color = const Color(0xFF01579B);
+
+    for (var i = drawn - 1; i >= 0; i--) {
+      // Altın açı sarmalı
+      final r = maxR * sqrt((i + 0.6) / drawn);
+      final theta = i * 2.39996 + state._t * 0.15;
+      final wobble = sin(state._t * 5.2 + i * 1.31) * 1.6;
+      final ox = cos(theta) * r + wobble;
+      final oy = sin(theta) * r * 0.55; // yassı küme
+      final depth = ((oy + maxR * 0.55) / (maxR * 1.1)).clamp(0.0, 1.0); // 0=arka, 1=ön
+      final fs = (0.62 + 0.55 * depth) * bounce; // figür ölçeği
+      final fx = cx + ox;
+      final fy = groundY - 8 + oy;
+
+      // Bacaklar (koşma animasyonu)
+      final legPhase = sin(state._t * 13 + i * 1.7) * 2.2 * fs;
+      final legPaint = Paint()..color = const Color(0xFF0D47A1);
+      canvas.drawRect(Rect.fromLTWH(fx - 3.4 * fs, fy - 7 * fs + legPhase, 2.6 * fs, 7 * fs), legPaint);
+      canvas.drawRect(Rect.fromLTWH(fx + 0.8 * fs, fy - 7 * fs - legPhase, 2.6 * fs, 7 * fs), legPaint);
+
+      // Gövde (kapsül)
+      final bodyW = 8.6 * fs;
+      final bodyH = 13 * fs;
+      final bodyR = RRect.fromRectAndRadius(
+        Rect.fromLTWH(fx - bodyW / 2, fy - 17 * fs, bodyW, bodyH),
+        Radius.circular(bodyW / 2),
+      );
+      canvas.drawRRect(bodyR, figurePaint);
+      canvas.drawRRect(bodyR, outline);
+
+      // Baş
+      canvas.drawCircle(Offset(fx, fy - 19.5 * fs), 4.6 * fs, figurePaintLight);
+      canvas.drawCircle(Offset(fx, fy - 19.5 * fs), 4.6 * fs, outline);
+    }
+  }
+
+  void _paintWall(Canvas canvas, _WallEnt wall) {
+    final z = wall.z;
+    final y = _yFor(z);
+    final scale = _scaleFor(z);
+    final x1 = _xFor(z, wall.laneA);
+    final x2 = _xFor(z, wall.laneB);
+    final height = 46 * scale + 8;
+
+    // Gövde (dikenli bar)
+    final bar = RRect.fromRectAndRadius(
+      Rect.fromLTWH(x1, y - height, x2 - x1, height),
+      Radius.circular(6 * scale + 2),
+    );
+    canvas.drawRRect(bar, Paint()..color = const Color(0xFF37474F));
+    canvas.drawRRect(
+      bar,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2 * scale + 0.6
+        ..color = const Color(0xFF102027),
+    );
+
+    // Dikenler
+    final spikePaint = Paint()..color = const Color(0xFFB0BEC5);
+    final spikeW = 12 * scale + 2;
+    final spikeCount = ((x2 - x1) / spikeW).floor();
+    for (var i = 0; i < spikeCount; i++) {
+      final sx = x1 + i * spikeW + spikeW / 2;
+      final path = Path()
+        ..moveTo(sx - spikeW / 2, y - height)
+        ..lineTo(sx, y - height - 12 * scale - 3)
+        ..lineTo(sx + spikeW / 2, y - height)
+        ..close();
+      canvas.drawPath(path, spikePaint);
+    }
+
+    // Uyarı bandı
+    if (scale > 0.35) {
+      final tp = TextPainter(
+        text: TextSpan(
+          text: 'DİKEN!',
+          style: TextStyle(
+            color: Colors.redAccent,
+            fontSize: 11 * scale + 4,
+            fontWeight: FontWeight.w900,
+            letterSpacing: 1.5,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(canvas, Offset((x1 + x2) / 2 - tp.width / 2, y - height / 2 - tp.height / 2));
+    }
+  }
+
+  void _paintGate(Canvas canvas, _GateEnt gate) {
+    final z = gate.z;
+    final y = _yFor(z);
+    final scale = _scaleFor(z);
+    final halfW = _halfWFor(z);
+    final centerX = _xFor(z, 0);
+    final panelH = 62 * scale + 10;
+
+    // Sol ve sağ panelleri çiz
+    _paintGatePanel(canvas, centerX - halfW, centerX - 4, y, panelH, gate.leftKind, gate.leftLabel, scale);
+    _paintGatePanel(canvas, centerX + 4, centerX + halfW, y, panelH, gate.rightKind, gate.rightLabel, scale);
+
+    // Orta direk
+    canvas.drawRect(
+      Rect.fromLTWH(centerX - 4 * scale - 2, y - panelH, 8 * scale + 4, panelH),
+      Paint()..color = const Color(0xFF263238),
+    );
+  }
+
+  void _paintGatePanel(
+    Canvas canvas,
+    double x1,
+    double x2,
+    double y,
+    double panelH,
+    _GateKind kind,
+    String label,
+    double scale,
+  ) {
+    Color fill;
+    switch (kind) {
+      case _GateKind.add:
+        fill = const Color(0xCC2962FF); // reklam mavisi
+        break;
+      case _GateKind.mul:
+        fill = const Color(0xCCFF9F00); // altın x2
+        break;
+      case _GateKind.sub:
+        fill = const Color(0xCCD50000); // kırmızı tehlike
+        break;
+    }
+    final rect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(x1 + 3, y - panelH, x2 - x1 - 6, panelH),
+      Radius.circular(8 * scale + 2),
+    );
+    canvas.drawRRect(rect, Paint()..color = fill);
+    canvas.drawRRect(
+      rect,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2 * scale + 0.8
+        ..color = Colors.white.withOpacity(0.7),
+    );
+
+    if (scale > 0.16) {
+      final fontSize = (34 * scale + 8).clamp(10.0, 46.0);
+      final tp = TextPainter(
+        text: TextSpan(
+          text: label,
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: fontSize,
+            fontWeight: FontWeight.w900,
+            shadows: const [Shadow(offset: Offset(1.5, 1.5), color: Colors.black45)],
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      tp.paint(
+        canvas,
+        Offset((x1 + x2) / 2 - tp.width / 2, y - panelH / 2 - tp.height / 2),
+      );
+    }
+  }
+
+  void _paintCoin(Canvas canvas, _CoinEnt coin) {
+    final z = coin.z;
+    final y = _yFor(z) - 26 * _scaleFor(z);
+    final x = _xFor(z, coin.lane);
+    final r = (9 + 4 * sin(state._t * 5 + z)) * (_scaleFor(z) + 0.25);
+    canvas.drawCircle(Offset(x, y), r, Paint()..color = const Color(0xFFFFC107));
+    canvas.drawCircle(
+      Offset(x, y),
+      r,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = r * 0.28
+        ..color = const Color(0xFF7A4E00),
+    );
   }
 
   @override
