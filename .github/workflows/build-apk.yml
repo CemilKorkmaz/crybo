@@ -1,0 +1,48 @@
+name: Build APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: flutter_app
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Flutter kur
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Flutter sürümü
+        run: flutter --version
+
+      - name: Bağımlılıklar
+        run: flutter pub get
+
+      - name: Analiz (bilgilendirme amaçlı, build'i bozmaz)
+        run: flutter analyze
+        continue-on-error: true
+
+      - name: APK derle (release)
+        run: flutter build apk --release
+
+      - name: APK'yı repo köküne kopyala
+        run: cp build/app/outputs/flutter-apk/app-release.apk ../api-cumbusu-v1.0.0.apk
+
+      - name: Release'e yükle
+        uses: softprops/action-gh-release@v2
+        with:
+          files: api-cumbusu-v1.0.0.apk
+          generate_release_notes: true
