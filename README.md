@@ -160,3 +160,15 @@ python -m unittest discover -s tests -v
 Her adımda `data/` altındaki raporları incele. Stratejiyi değiştirmek istersen
 `strategy.py` içindeki parametreleri (EMA periyotları, RSI bantları, ATR
 çarpanları) ayarlayıp backtest ile karşılaştırabilirsin.
+
+## 📱 CRYBO RUN — Reklam Oyunu (reklam_oyunu/)
+
+Reklam parody'si arcade koşu + kart birleştirme oyunu. Kırmızı mumlar ve
+Korku Kuşu'ndan kaç, coin topla, karakterin büyüsün, kartları birleştirip
+güçlen. Hazır APK: Releases sayfasında `game-v*` etiketli sürüm.
+
+```bash
+cd reklam_oyunu && flutter pub get && flutter run
+```
+
+Detaylar: [reklam_oyunu/README.md](reklam_oyunu/README.md)
